@@ -1,3 +1,16 @@
+// Package main is a standalone DTN7 bundle injector utility.
+//
+// This tool registers a temporary endpoint with dtnd, sends one bundle to
+// a destination EID, and unregisters cleanly. It is useful for testing the
+// bridge without needing the dtnclient command-line tool.
+//
+// In the main simulation proof, dtnclient is used instead of this tool.
+// This injector is kept as a reference showing how to interact with the
+// DTN7 REST API from Go code.
+//
+// Usage:
+//
+//	go run main.go
 package main
 
 import (
@@ -11,6 +24,7 @@ import (
 const (
 	dtnRESTAddr = "http://localhost:8080"
 	endpointID  = "dtn://test/injector"
+	destination = "dtn://test/bridge1"
 )
 
 type RegisterRequest struct {
@@ -44,37 +58,23 @@ type UnregisterRequest struct {
 }
 
 func register() (string, error) {
-	reqBody := RegisterRequest{
-		EndpointID: endpointID,
-	}
-
-	jsonData, err := json.Marshal(reqBody)
-	if err != nil {
-		return "", err
-	}
-
-	resp, err := http.Post(
-		dtnRESTAddr+"/rest/register",
-		"application/json",
-		bytes.NewBuffer(jsonData),
-	)
+	body, _ := json.Marshal(RegisterRequest{EndpointID: endpointID})
+	resp, err := http.Post(dtnRESTAddr+"/rest/register", "application/json", bytes.NewBuffer(body))
 	if err != nil {
 		return "", err
 	}
 	defer resp.Body.Close()
 
-	var regResp RegisterResponse
-	json.NewDecoder(resp.Body).Decode(&regResp)
-
-	if regResp.Error != "" {
-		return "", fmt.Errorf(regResp.Error)
+	var result RegisterResponse
+	json.NewDecoder(resp.Body).Decode(&result)
+	if result.Error != "" {
+		return "", fmt.Errorf("%s", result.Error)
 	}
-
-	return regResp.UUID, nil
+	return result.UUID, nil
 }
 
-func sendBundle(uuid string, destination string, message string) error {
-	reqBody := BuildRequest{
+func sendBundle(uuid, message string) error {
+	body, _ := json.Marshal(BuildRequest{
 		UUID: uuid,
 		Arguments: BuildArguments{
 			Destination:          destination,
@@ -83,84 +83,48 @@ func sendBundle(uuid string, destination string, message string) error {
 			Lifetime:             "24h",
 			PayloadBlock:         message,
 		},
-	}
+	})
 
-	jsonData, err := json.Marshal(reqBody)
-	if err != nil {
-		return err
-	}
-
-	resp, err := http.Post(
-		dtnRESTAddr+"/rest/build",
-		"application/json",
-		bytes.NewBuffer(jsonData),
-	)
+	resp, err := http.Post(dtnRESTAddr+"/rest/build", "application/json", bytes.NewBuffer(body))
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
 
-	var buildResp BuildResponse
-	json.NewDecoder(resp.Body).Decode(&buildResp)
-
-	if buildResp.Error != "" {
-		return fmt.Errorf(buildResp.Error)
+	var result BuildResponse
+	json.NewDecoder(resp.Body).Decode(&result)
+	if result.Error != "" {
+		return fmt.Errorf("%s", result.Error)
 	}
-
 	return nil
 }
 
-func unregister(uuid string) error {
-	reqBody := UnregisterRequest{
-		UUID: uuid,
+func unregister(uuid string) {
+	body, _ := json.Marshal(UnregisterRequest{UUID: uuid})
+	resp, err := http.Post(dtnRESTAddr+"/rest/unregister", "application/json", bytes.NewBuffer(body))
+	if err == nil {
+		resp.Body.Close()
 	}
-
-	jsonData, err := json.Marshal(reqBody)
-	if err != nil {
-		return err
-	}
-
-	resp, err := http.Post(
-		dtnRESTAddr+"/rest/unregister",
-		"application/json",
-		bytes.NewBuffer(jsonData),
-	)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
-	return nil
 }
 
 func main() {
-	fmt.Println("🚀 Starting DTN7 Bundle Injector...")
+	fmt.Println("DTN7 Bundle Injector")
+	fmt.Printf("Sending to: %s\n\n", destination)
 
 	uuid, err := register()
 	if err != nil {
-		fmt.Println("❌ Registration failed:", err)
+		fmt.Println("Registration failed:", err)
 		os.Exit(1)
 	}
-	fmt.Println("✅ Registered as", endpointID)
-	fmt.Println("📋 UUID:", uuid)
+	fmt.Printf("Registered as %s\n", endpointID)
 
-	destination := "dtn://test/bridge"
-	message := "hello from Go injector!"
-
-	fmt.Println("📤 Sending bundle to", destination)
-	err = sendBundle(uuid, destination, message)
-	if err != nil {
-		fmt.Println("❌ Failed to send bundle:", err)
+	message := "Hello from the DTN7 injector"
+	if err := sendBundle(uuid, message); err != nil {
+		fmt.Println("Send failed:", err)
 		os.Exit(1)
 	}
-	fmt.Println("✅ Bundle sent successfully!")
-	fmt.Println("   To:     ", destination)
-	fmt.Println("   Message:", message)
+	fmt.Printf("Bundle sent: %q\n", message)
 
-	err = unregister(uuid)
-	if err != nil {
-		fmt.Println("❌ Unregister failed:", err)
-		os.Exit(1)
-	}
-	fmt.Println("👋 Unregistered cleanly")
+	unregister(uuid)
+	fmt.Println("Done")
 }

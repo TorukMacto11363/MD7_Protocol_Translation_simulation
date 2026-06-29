@@ -1,0 +1,11 @@
+# Go build artifacts
+*.exe
+*.test
+fake_meshtastic
+
+# DTN7 runtime stores and sockets
+/tmp/
+
+# Python cache
+__pycache__/
+*.pyc
